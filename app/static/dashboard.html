@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Voice Screening Agent</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #0b0e14;
+    --panel: #12161f;
+    --border: #232838;
+    --text: #e6e9ef;
+    --muted: #8891a7;
+    --accent: #5b8cff;
+    --good: #38c172;
+    --warn: #e0a721;
+    --bad: #e0546a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  header {
+    padding: 20px 28px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  header h1 { font-size: 18px; margin: 0; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(340px, 1fr) minmax(360px, 1.2fr);
+    gap: 0;
+    height: calc(100vh - 61px);
+  }
+  .list { overflow-y: auto; border-right: 1px solid var(--border); }
+  .row {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+  }
+  .row:hover { background: var(--panel); }
+  .row.selected { background: var(--panel); border-left: 3px solid var(--accent); }
+  .row .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .row .name { font-weight: 600; }
+  .row .meta { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .badge {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  .badge.completed { background: rgba(56,193,114,0.15); color: var(--good); }
+  .badge.in_progress, .badge.dialing { background: rgba(224,167,33,0.15); color: var(--warn); }
+  .badge.no_answer, .badge.failed { background: rgba(224,84,106,0.15); color: var(--bad); }
+  .badge.pending { background: rgba(136,145,167,0.15); color: var(--muted); }
+  .score { font-weight: 700; font-size: 13px; }
+  .detail { padding: 24px 28px; overflow-y: auto; }
+  .empty { color: var(--muted); padding: 40px; text-align: center; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 16px;
+  }
+  .card h3 { margin: 0 0 10px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; font-size: 14px; }
+  .kv div:nth-child(odd) { color: var(--muted); }
+  .qa { border-top: 1px solid var(--border); padding: 10px 0; }
+  .qa:first-child { border-top: none; padding-top: 0; }
+  .qa .q { font-size: 13px; color: var(--muted); }
+  .qa .rating { font-size: 12px; font-weight: 700; text-transform: uppercase; margin-right: 8px; }
+  .rating.strong { color: var(--good); }
+  .rating.adequate { color: var(--accent); }
+  .rating.weak { color: var(--warn); }
+  .rating.not_answered { color: var(--bad); }
+  .transcript .turn { margin-bottom: 10px; font-size: 14px; line-height: 1.4; }
+  .turn .who { font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .turn.agent .who { color: var(--accent); }
+  .turn.candidate .who { color: var(--good); }
+  .pill-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill { background: rgba(255,255,255,0.06); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+  a.csv { color: var(--accent); text-decoration: none; font-size: 13px; margin-left: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Voice Screening Agent</h1>
+  <span class="sub" id="subtitle">loading&hellip;</span>
+  <a class="csv" href="/api/v1/screenings/export.csv">export CSV</a>
+</header>
+<div class="layout">
+  <div class="list" id="list"></div>
+  <div class="detail" id="detail"><div class="empty">Select a screening to see the transcript and evaluation.</div></div>
+</div>
+<script>
+const REFRESH_MS = 5000;
+let selectedId = null;
+
+function badgeClass(status) { return status; }
+
+function fmtTime(iso) {
+  const d = new Date(iso);
+  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+async function loadList() {
+  const res = await fetch("/api/v1/screenings?limit=50");
+  const items = await res.json();
+  document.getElementById("subtitle").textContent =
+    items.length + " screening" + (items.length === 1 ? "" : "s");
+
+  const list = document.getElementById("list");
+  if (items.length === 0) {
+    list.innerHTML = '<div class="empty">No screenings yet. POST to /api/v1/screenings to start one.</div>';
+    return;
+  }
+
+  list.innerHTML = items.map(s => `
+    <div class="row ${s.id === selectedId ? 'selected' : ''}" data-id="${s.id}">
+      <div class="top">
+        <span class="name">${escapeHtml(s.candidate_name)}</span>
+        <span class="badge ${badgeClass(s.status)}">${s.status.replace('_', ' ')}</span>
+      </div>
+      <div class="meta">${escapeHtml(s.role)} &middot; ${fmtTime(s.created_at)}${
+        s.overall_score !== null ? ` &middot; <span class="score">${s.overall_score}/100</span>` : ""
+      }</div>
+    </div>
+  `).join("");
+
+  list.querySelectorAll(".row").forEach(row => {
+    row.addEventListener("click", () => selectScreening(row.dataset.id));
+  });
+
+  if (selectedId) await loadDetail(selectedId, /*silent*/ true);
+}
+
+async function selectScreening(id) {
+  selectedId = id;
+  document.querySelectorAll(".row").forEach(r => r.classList.toggle("selected", r.dataset.id === id));
+  await loadDetail(id, false);
+}
+
+async function loadDetail(id, silent) {
+  const res = await fetch(`/api/v1/screenings/${id}`);
+  if (!res.ok) return;
+  const s = await res.json();
+  renderDetail(s);
+}
+
+function renderDetail(s) {
+  const evaluation = s.evaluation;
+  let html = `
+    <div class="card">
+      <h3>Screening</h3>
+      <div class="kv">
+        <div>Candidate</div><div>${escapeHtml(s.candidate_name)} &middot; ${escapeHtml(s.candidate_phone)}</div>
+        <div>Role</div><div>${escapeHtml(s.role)}</div>
+        <div>Status</div><div><span class="badge ${badgeClass(s.status)}">${s.status.replace('_',' ')}</span></div>
+        ${s.overall_score !== null ? `<div>Score</div><div class="score">${s.overall_score}/100 &middot; ${escapeHtml(s.recommendation || '')}</div>` : ""}
+        ${s.error ? `<div>Error</div><div style="color:var(--bad)">${escapeHtml(s.error)}</div>` : ""}
+      </div>
+    </div>
+  `;
+
+  if (evaluation) {
+    html += `<div class="card"><h3>Summary</h3><div>${escapeHtml(evaluation.summary || "")}</div></div>`;
+
+    if ((evaluation.strengths || []).length || (evaluation.concerns || []).length) {
+      html += `<div class="card"><h3>Strengths &amp; Concerns</h3>`;
+      if (evaluation.strengths?.length) {
+        html += `<div class="pill-list" style="margin-bottom:8px">` +
+          evaluation.strengths.map(x => `<span class="pill">✓ ${escapeHtml(x)}</span>`).join("") + `</div>`;
+      }
+      if (evaluation.concerns?.length) {
+        html += `<div class="pill-list">` +
+          evaluation.concerns.map(x => `<span class="pill">⚠ ${escapeHtml(x)}</span>`).join("") + `</div>`;
+      }
+      html += `</div>`;
+    }
+
+    if ((evaluation.question_assessments || []).length) {
+      html += `<div class="card"><h3>Per Question</h3>`;
+      html += evaluation.question_assessments.map(qa => `
+        <div class="qa">
+          <div class="q">${escapeHtml(qa.question)}</div>
+          <div><span class="rating ${qa.rating}">${qa.rating.replace('_',' ')}</span>${escapeHtml(qa.answer_summary)}</div>
+        </div>
+      `).join("");
+      html += `</div>`;
+    }
+  }
+
+  if (s.transcript?.length) {
+    html += `<div class="card transcript"><h3>Transcript</h3>`;
+    html += s.transcript.map(t => `
+      <div class="turn ${t.speaker}">
+        <span class="who">${t.speaker}</span><br>${escapeHtml(t.text)}
+      </div>
+    `).join("");
+    html += `</div>`;
+  }
+
+  document.getElementById("detail").innerHTML = html;
+}
+
+function escapeHtml(str) {
+  return String(str ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+loadList();
+setInterval(loadList, REFRESH_MS);
+</script>
+</body>
+</html>
