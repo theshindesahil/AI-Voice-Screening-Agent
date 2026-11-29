@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 
 from twilio.request_validator import RequestValidator
 from twilio.rest import Client
@@ -104,7 +105,7 @@ class TwilioProvider(VoiceProvider):
         )
 
     def verify_webhook(
-        self, *, method: str, url: str, form: dict[str, str], headers: dict[str, str]
+        self, *, method: str, url: str, form: dict[str, str], headers: Mapping[str, str]
     ) -> bool:
         if not settings.twilio_auth_token:
             return False

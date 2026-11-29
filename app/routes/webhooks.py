@@ -48,9 +48,10 @@ async def _verified_form(request: Request) -> dict[str, str]:
     if request.url.query:
         url = f"{url}?{request.url.query}"
 
-    headers = {k: v for k, v in request.headers.items()}
+    # Pass request.headers itself, not a dict copy: Starlette lower-cases header
+    # names, so only its own case-insensitive lookup finds "X-Twilio-Signature".
     if not telephony.verify_webhook(
-        method=request.method, url=url, form=form, headers=headers
+        method=request.method, url=url, form=form, headers=request.headers
     ):
         log.warning("rejected unverified webhook for %s", url)
         raise _Unverified()

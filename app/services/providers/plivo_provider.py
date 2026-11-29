@@ -13,6 +13,7 @@ should leak past this file.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 
 import plivo
 from plivo import plivoxml
@@ -116,7 +117,7 @@ class PlivoProvider(VoiceProvider):
         )
 
     def verify_webhook(
-        self, *, method: str, url: str, form: dict[str, str], headers: dict[str, str]
+        self, *, method: str, url: str, form: dict[str, str], headers: Mapping[str, str]
     ) -> bool:
         if not settings.plivo_auth_token:
             return False

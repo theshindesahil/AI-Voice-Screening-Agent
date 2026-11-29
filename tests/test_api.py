@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from plivo.utils import signature_v3
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
+from twilio.request_validator import RequestValidator
 
 from app.config import settings
 from app.db import get_session
@@ -195,3 +197,78 @@ def test_unsigned_webhook_is_rejected_when_validation_is_on(client, monkeypatch)
     )
 
     assert response.status_code == 403
+
+
+# --------------------------------------------------------------------------
+# Correctly signed webhooks, with validation ON as it is in production. The
+# signatures come from the SDKs, computed the way each provider does it.
+# --------------------------------------------------------------------------
+
+PUBLIC_URL = "https://demo.ngrok-free.app"
+
+
+def twilio_headers(url: str, form: dict[str, str], token: str) -> dict[str, str]:
+    return {"X-Twilio-Signature": RequestValidator(token).compute_signature(url, form)}
+
+
+def plivo_headers(url: str, form: dict[str, str], token: str) -> dict[str, str]:
+    # V3 signs the URL with its query string, then the sorted POST params, then
+    # the nonce.
+    nonce = "nonce-123"
+    base = signature_v3.construct_post_url(url, dict(form)).decode()
+    signature = signature_v3.get_signature_v3(token, base, nonce).decode()
+    return {"X-Plivo-Signature-V3": signature, "X-Plivo-Signature-V3-Nonce": nonce}
+
+
+SIGNED_PROVIDERS = {
+    "twilio": (
+        twilio_headers,
+        {"CallSid": "C1", "CallStatus": "in-progress", "SpeechResult": ""},
+        "<Gather",
+    ),
+    "plivo": (
+        plivo_headers,
+        {"CallUUID": "C1", "CallStatus": "in-progress", "Speech": ""},
+        "<GetInput",
+    ),
+}
+
+
+@pytest.fixture(params=SIGNED_PROVIDERS)
+def signed_post(request, client, monkeypatch):
+    """POST a webhook signed for the provider under test, validation switched on."""
+    sign, form, markup = SIGNED_PROVIDERS[request.param]
+    screening_id = client.post("/api/v1/screenings", json=CANDIDATE).json()["id"]
+    monkeypatch.setattr(settings, "telephony_provider", request.param)
+    monkeypatch.setattr(settings, "validate_webhook_signature", True)
+    monkeypatch.setattr(settings, "public_base_url", PUBLIC_URL)
+    monkeypatch.setattr(settings, "twilio_auth_token", "secret")
+    monkeypatch.setattr(settings, "plivo_auth_token", "secret")
+
+    def post(path, *, token="secret", tamper=None):
+        url = f"{path}?screening_id={screening_id}"
+        headers = sign(PUBLIC_URL + url, form, token)
+        return client.post(url, data={**form, **(tamper or {})}, headers=headers)
+
+    post.markup = markup
+    return post
+
+
+@pytest.mark.parametrize("path", ["/webhooks/voice", "/webhooks/respond"])
+def test_correctly_signed_webhook_is_accepted(signed_post, path):
+    response = signed_post(path)
+    assert response.status_code == 200
+    assert signed_post.markup in response.text
+
+
+def test_correctly_signed_status_webhook_is_accepted(signed_post):
+    assert signed_post("/webhooks/status").status_code == 204
+
+
+@pytest.mark.parametrize("path", ["/webhooks/voice", "/webhooks/respond", "/webhooks/status"])
+def test_signature_made_with_the_wrong_token_is_rejected(signed_post, path):
+    assert signed_post(path, token="not-the-secret").status_code == 403
+
+
+def test_form_altered_after_signing_is_rejected(signed_post):
+    assert signed_post("/webhooks/voice", tamper={"CallStatus": "completed"}).status_code == 403

@@ -7,6 +7,7 @@ instead of a code change.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import lru_cache
 
 from app.config import settings
@@ -77,5 +78,7 @@ def parse_turn(form: dict[str, str]) -> InboundTurn:
     return _provider().parse_turn(form)
 
 
-def verify_webhook(*, method: str, url: str, form: dict[str, str], headers: dict[str, str]) -> bool:
+def verify_webhook(
+    *, method: str, url: str, form: dict[str, str], headers: Mapping[str, str]
+) -> bool:
     return _provider().verify_webhook(method=method, url=url, form=form, headers=headers)

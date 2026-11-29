@@ -14,6 +14,7 @@ request came from and what it's saying.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 
@@ -63,6 +64,6 @@ class VoiceProvider(ABC):
 
     @abstractmethod
     def verify_webhook(
-        self, *, method: str, url: str, form: dict[str, str], headers: dict[str, str]
+        self, *, method: str, url: str, form: dict[str, str], headers: Mapping[str, str]
     ) -> bool:
         """Confirm a webhook request actually came from the provider."""
