@@ -75,6 +75,9 @@ class Screening(SQLModel, table=True):
     recommendation: Optional[str] = None
     summary: Optional[str] = Field(default=None, sa_column=Column(Text))
     evaluation: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    # When a worker claimed this screening for scoring -- see scoring.py. Added
+    # after the first release, so db.init_db adds it to older databases.
+    scoring_started_at: Optional[datetime] = None
 
     error: Optional[str] = None
     created_at: datetime = Field(default_factory=_now)

@@ -8,52 +8,94 @@ afford a larger, more careful generation.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlmodel import Session
+from sqlmodel import Session, col, or_, update
 
 from app.models import Screening, ScreeningStatus, Speaker
 from app.services import prompts
 from app.services.agent import load_turns
-from app.services.llm import LLMError, complete_json, is_true
+from app.services.llm import complete_json, is_true
 
 log = logging.getLogger(__name__)
 
 VALID_RECOMMENDATIONS = {"advance", "maybe", "reject", "incomplete"}
 VALID_RATINGS = {"strong", "adequate", "weak", "not_answered"}
 
+SCORING_FAILED = "scoring failed: "
+
+# A claim older than this was left by a process that died mid-scoring. Longer
+# than scoring can take: a 30 second request, one retry, and the wait between.
+CLAIM_TIMEOUT = timedelta(minutes=5)
+
 
 async def score_screening(session: Session, screening: Screening) -> dict[str, Any] | None:
-    """Evaluate a finished call and persist the result. Returns the evaluation."""
+    """Evaluate a finished call, at most once, and persist the result.
+
+    Returns None if another caller has scored it or is scoring it now, or if
+    scoring failed. After a failure, calling again retries.
+    """
+    if not _claim(session, screening):
+        log.info("screening %s is already scored or being scored", screening.id)
+        return None
+
+    try:
+        evaluation = await _evaluate(session, screening)
+        _persist(session, screening, evaluation)
+    except Exception as exc:  # noqa: BLE001 -- any failure must give up the claim
+        session.rollback()
+        log.exception("scoring failed for screening %s", screening.id)
+        screening.error = f"{SCORING_FAILED}{exc}"
+        screening.scoring_started_at = None
+        session.add(screening)
+        session.commit()
+        return None
+    return evaluation
+
+
+def _claim(session: Session, screening: Screening) -> bool:
+    """Try to become the one caller that scores this screening.
+
+    The check and the write are a single UPDATE, so when two webhooks arrive
+    together the database lets only one of them change the row.
+    """
+    now = datetime.now(timezone.utc)
+    result = session.exec(
+        update(Screening)
+        .where(
+            col(Screening.id) == screening.id,
+            col(Screening.overall_score).is_(None),
+            or_(
+                col(Screening.scoring_started_at).is_(None),
+                col(Screening.scoring_started_at) < now - CLAIM_TIMEOUT,
+            ),
+        )
+        .values(scoring_started_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    session.commit()
+    return result.rowcount == 1
+
+
+async def _evaluate(session: Session, screening: Screening) -> dict[str, Any]:
     turns = load_turns(session, screening)
     candidate_turns = [t for t in turns if t.speaker is Speaker.candidate]
 
     if not candidate_turns:
         # Nobody said anything -- there is nothing to judge, and asking the
         # model anyway would invite it to invent an assessment.
-        evaluation = _empty_evaluation(
+        return _empty_evaluation(
             screening, "The candidate did not speak during the call."
         )
-        _persist(session, screening, evaluation)
-        return evaluation
 
-    try:
-        result = await complete_json(
-            prompts.scoring_messages(screening, turns),
-            max_tokens=2048,  # room for reasoning tokens as well as the JSON
-            temperature=0.2,
-            timeout=30.0,
-        )
-    except LLMError as exc:
-        log.error("scoring failed for screening %s: %s", screening.id, exc)
-        screening.error = f"scoring failed: {exc}"
-        session.add(screening)
-        session.commit()
-        return None
-
-    evaluation = _normalise(result, screening)
-    _persist(session, screening, evaluation)
-    return evaluation
+    result = await complete_json(
+        prompts.scoring_messages(screening, turns),
+        max_tokens=2048,  # room for reasoning tokens as well as the JSON
+        temperature=0.2,
+        timeout=30.0,
+    )
+    return _normalise(result, screening)
 
 
 def _persist(session: Session, screening: Screening, evaluation: dict[str, Any]) -> None:
@@ -61,6 +103,8 @@ def _persist(session: Session, screening: Screening, evaluation: dict[str, Any])
     screening.overall_score = evaluation["overall_score"]
     screening.recommendation = evaluation["recommendation"]
     screening.summary = evaluation["summary"]
+    if (screening.error or "").startswith(SCORING_FAILED):
+        screening.error = None  # an earlier attempt failed, this one did not
     if screening.status is not ScreeningStatus.failed:
         screening.status = ScreeningStatus.completed
     session.add(screening)

@@ -115,6 +115,11 @@ conversation.
 transcripts and can place calls. The key check sits on the router, so a new route
 cannot forget it, and the dashboard page holds no data until it has the key.
 
+**A call is scored at most once.** Providers can deliver the "completed" webhook
+more than once. Before scoring, the worker claims the screening with one
+conditional `UPDATE`, so the database picks a single winner even when two webhooks
+arrive together. A failed attempt gives the claim up, so a later webhook retries.
+
 **Failure has a voice.** If the LLM times out or returns garbage, the candidate
 hears a graceful apology and the call ends cleanly, rather than dead air.
 
