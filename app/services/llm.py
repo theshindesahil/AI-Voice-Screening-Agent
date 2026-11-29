@@ -44,12 +44,17 @@ def get_client() -> AsyncOpenAI:
 async def complete_json(
     messages: list[dict[str, str]],
     *,
-    max_tokens: int = 160,
+    max_tokens: int,
     temperature: float = 0.6,
     timeout: float | None = None,
 ) -> dict[str, Any]:
     """Run a chat completion constrained to JSON and parse the result."""
     client = get_client()
+    options: dict[str, Any] = {}
+    if "gpt-oss" in settings.llm_model:
+        # gpt-oss thinks before it answers, and "low" is the least it can be
+        # asked for. Keyed on the model because others reject the parameter.
+        options["reasoning_effort"] = "low"
     try:
         response = await client.chat.completions.create(
             model=settings.llm_model,
@@ -58,6 +63,7 @@ async def complete_json(
             max_tokens=max_tokens,
             temperature=temperature,
             timeout=timeout,
+            **options,
         )
     except Exception as exc:  # noqa: BLE001 -- surfaced to the caller as LLMError
         raise LLMError(f"LLM request failed: {exc}") from exc

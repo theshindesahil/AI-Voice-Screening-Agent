@@ -35,6 +35,11 @@ FOLLOW_UP_BUDGET = 1
 MAX_NO_INPUT = len(prompts.NO_INPUT_PROMPTS)
 
 
+# Reasoning tokens can count against the cap, so it has to cover the model's
+# thinking as well as the short JSON reply. speakable() limits what is spoken.
+TURN_MAX_TOKENS = 512
+
+
 @dataclass
 class Decision:
     """What the agent says next, and whether the call is over."""
@@ -135,7 +140,7 @@ async def handle_reply(
     )
 
     try:
-        result = await complete_json(messages, max_tokens=160)
+        result = await complete_json(messages, max_tokens=TURN_MAX_TOKENS)
     except LLMError as exc:
         log.error("screening %s: %s", screening.id, exc)
         return _close(session, screening, prompts.ERROR_FALLBACK, failed=True)

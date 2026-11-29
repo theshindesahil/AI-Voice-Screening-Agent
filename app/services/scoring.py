@@ -40,7 +40,7 @@ async def score_screening(session: Session, screening: Screening) -> dict[str, A
     try:
         result = await complete_json(
             prompts.scoring_messages(screening, turns),
-            max_tokens=900,
+            max_tokens=2048,  # room for reasoning tokens as well as the JSON
             temperature=0.2,
             timeout=30.0,
         )

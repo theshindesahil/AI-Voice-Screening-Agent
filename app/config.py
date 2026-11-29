@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     # base-url change rather than a rewrite.
     llm_api_key: str = ""
     llm_base_url: str = "https://api.groq.com/openai/v1"
-    llm_model: str = "llama-3.3-70b-versatile"
+    llm_model: str = "openai/gpt-oss-120b"
 
     # Telephony -- which provider is active, plus credentials for both, since
     # switching is meant to be a config change, not a code change.

@@ -79,8 +79,10 @@ still works if that changes.)
 
 **Latency is the whole problem.** On a phone call, anything past roughly two
 seconds of silence and the person says "hello? are you there?". So: Groq for
-inference speed, a hard `max_tokens` cap, and prompts that forbid rambling —
-every extra sentence is extra dead air the candidate cannot interrupt.
+inference speed, a hard `max_tokens` cap, low reasoning effort, and prompts that
+forbid rambling — every extra sentence is extra dead air the candidate cannot
+interrupt. The default model, `openai/gpt-oss-120b`, reasons before it answers,
+so the cap leaves room for those hidden tokens as well as the reply.
 
 **The LLM does not drive the interview.** Left to itself, a chat model skips
 questions, interviews the interviewer, and forgets what it already asked. Here
@@ -271,7 +273,7 @@ tests/
 | Variable | Purpose |
 |---|---|
 | `LLM_API_KEY` | Groq API key |
-| `LLM_BASE_URL` / `LLM_MODEL` | Provider endpoint and model |
+| `LLM_BASE_URL` / `LLM_MODEL` | Provider endpoint and model (default `openai/gpt-oss-120b`) |
 | `TELEPHONY_PROVIDER` | `twilio` or `plivo` |
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_FROM_NUMBER` | Twilio credentials |
 | `PLIVO_AUTH_ID` / `PLIVO_AUTH_TOKEN` / `PLIVO_FROM_NUMBER` | Plivo credentials |
