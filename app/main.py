@@ -27,6 +27,8 @@ async def lifespan(app: FastAPI):
     init_db()
     if not settings.llm_configured:
         log.warning("LLM_API_KEY is not set -- the agent cannot hold a conversation")
+    if not settings.api_key:
+        log.warning("API_KEY is not set -- every /api/v1 request will be refused")
     if not telephony.configured():
         log.warning(
             "%s is not fully configured -- calls cannot be placed",

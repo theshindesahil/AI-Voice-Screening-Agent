@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 from plivo.utils import signature_v3
@@ -21,6 +23,9 @@ CANDIDATE = {
     "questions": ["Tell me about your background?", "What are you looking for?"],
     "place_call": False,
 }
+
+
+API_KEY = "test-api-key"
 
 
 @pytest.fixture
@@ -43,8 +48,9 @@ def client(monkeypatch):
     monkeypatch.setattr(settings, "telephony_provider", "twilio")
     # Webhooks are signed by the provider in production; there is no signature here.
     monkeypatch.setattr(settings, "validate_webhook_signature", False)
+    monkeypatch.setattr(settings, "api_key", API_KEY)
     app.dependency_overrides[get_session] = override
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-API-Key": API_KEY}) as c:
         yield c
     app.dependency_overrides.clear()
 
@@ -248,6 +254,8 @@ def signed_post(request, client, monkeypatch):
     def post(path, *, token="secret", tamper=None):
         url = f"{path}?screening_id={screening_id}"
         headers = sign(PUBLIC_URL + url, form, token)
+        # The providers do not know our API key, so these requests carry none.
+        client.headers.pop("X-API-Key", None)
         return client.post(url, data={**form, **(tamper or {})}, headers=headers)
 
     post.markup = markup
@@ -272,3 +280,72 @@ def test_signature_made_with_the_wrong_token_is_rejected(signed_post, path):
 
 def test_form_altered_after_signing_is_rejected(signed_post):
     assert signed_post("/webhooks/voice", tamper={"CallStatus": "completed"}).status_code == 403
+
+
+# --------------------------------------------------------------------------
+# API key
+# --------------------------------------------------------------------------
+
+API_OPERATIONS = [
+    (method.upper(), path.format(screening_id="nope"))
+    for path, operations in app.openapi()["paths"].items()
+    if path.startswith("/api/")
+    for method in operations
+]
+
+
+def test_every_api_operation_is_covered_below():
+    assert len(API_OPERATIONS) == 4
+
+
+@pytest.mark.parametrize("method, path", API_OPERATIONS)
+@pytest.mark.parametrize("key", [None, "", "wrong", API_KEY + "x", "ké"])
+def test_api_refuses_a_missing_or_wrong_key(client, method, path, key):
+    del client.headers["X-API-Key"]
+    headers = {} if key is None else {"X-API-Key": key.encode()}
+    response = client.request(method, path, json=CANDIDATE, headers=headers)
+    assert response.status_code == 401
+    assert "X-API-Key" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("method, path", API_OPERATIONS)
+@pytest.mark.parametrize("key", [None, "", API_KEY])
+def test_api_refuses_everyone_when_no_key_is_configured(
+    client, monkeypatch, method, path, key
+):
+    monkeypatch.setattr(settings, "api_key", "")
+    del client.headers["X-API-Key"]
+    headers = {} if key is None else {"X-API-Key": key}
+    response = client.request(method, path, json=CANDIDATE, headers=headers)
+    assert response.status_code == 503
+    assert "API_KEY is not set" in response.json()["detail"]
+
+
+def test_key_is_not_accepted_in_the_url(client):
+    del client.headers["X-API-Key"]
+    response = client.get("/api/v1/screenings", params={"X-API-Key": API_KEY})
+    assert response.status_code == 401
+
+
+def test_startup_warns_when_no_key_is_configured(client, monkeypatch, caplog):
+    monkeypatch.setattr(settings, "api_key", "")
+    with caplog.at_level(logging.WARNING), TestClient(app):
+        pass
+    assert "API_KEY is not set" in caplog.text
+
+
+def test_health_and_dashboard_stay_open_and_show_no_candidate_data(client):
+    client.post("/api/v1/screenings", json=CANDIDATE)
+    del client.headers["X-API-Key"]
+
+    for path in ("/health", "/"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert CANDIDATE["candidate_name"] not in response.text
+        assert CANDIDATE["candidate_phone"] not in response.text
+        assert API_KEY not in response.text
+
+
+def test_dashboard_has_no_plain_link_to_the_protected_api(client):
+    # A plain link cannot send the X-API-Key header, so it would always get 401.
+    assert 'href="/api/' not in client.get("/").text

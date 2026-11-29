@@ -89,22 +89,87 @@
   .turn.candidate .who { color: var(--good); }
   .pill-list { display: flex; flex-wrap: wrap; gap: 6px; }
   .pill { background: rgba(255,255,255,0.06); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
-  a.csv { color: var(--accent); text-decoration: none; font-size: 13px; margin-left: auto; }
+  .csv { color: var(--accent); background: none; border: none; padding: 0; font: inherit; font-size: 13px; margin-left: auto; cursor: pointer; }
+  .key-form { max-width: 360px; margin: 60px auto; padding: 0 20px; display: grid; gap: 10px; }
+  .key-form input, .key-form button { font: inherit; padding: 8px 10px; }
+  .key-form .error { color: var(--bad); font-size: 13px; min-height: 1.2em; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <header>
   <h1>AI Voice Screening Agent</h1>
   <span class="sub" id="subtitle">loading&hellip;</span>
-  <a class="csv" href="/api/v1/screenings/export.csv">export CSV</a>
+  <button class="csv" id="csv" type="button" hidden>export CSV</button>
 </header>
-<div class="layout">
+<!-- The input has no name, so the key cannot end up in the URL even if the form is submitted natively. -->
+<form class="key-form" id="keyForm" hidden>
+  <label for="keyInput">API key</label>
+  <input id="keyInput" type="password" autocomplete="off" required>
+  <button type="submit">Open dashboard</button>
+  <div class="error" id="keyError" role="alert"></div>
+</form>
+<div class="layout" id="layout" hidden>
   <div class="list" id="list"></div>
   <div class="detail" id="detail"><div class="empty">Select a screening to see the transcript and evaluation.</div></div>
 </div>
 <script>
 const REFRESH_MS = 5000;
+const KEY_NAME = "apiKey";
+const EMPTY_DETAIL = document.getElementById("detail").innerHTML;
 let selectedId = null;
+
+function showKeyForm(message) {
+  sessionStorage.removeItem(KEY_NAME);
+  selectedId = null;
+  // Remove candidate data from the page, not just from view.
+  document.getElementById("list").innerHTML = "";
+  document.getElementById("detail").innerHTML = EMPTY_DETAIL;
+  document.getElementById("keyError").textContent = message;
+  document.getElementById("subtitle").textContent = "API key required";
+  setSignedIn(false);
+}
+
+function setSignedIn(signedIn) {
+  document.getElementById("keyForm").hidden = signedIn;
+  document.getElementById("layout").hidden = !signedIn;
+  document.getElementById("csv").hidden = !signedIn;
+}
+
+// Every API call goes through here: sends the key, and asks again if it is refused.
+async function api(path) {
+  const key = sessionStorage.getItem(KEY_NAME);
+  const res = await fetch("/api/v1" + path, { headers: { "X-API-Key": key } });
+  if (res.status === 401) {
+    showKeyForm("That API key was not accepted.");
+    throw new Error("API key required");
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || "request failed (" + res.status + ")");
+  }
+  return res;
+}
+
+function showError(err) {
+  document.getElementById("subtitle").textContent = err.message;
+}
+
+// A link cannot send the key, so fetch the file and hand the browser a local copy.
+async function exportCsv() {
+  const res = await api("/screenings/export.csv");
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "screenings.csv";
+  link.click();
+  // Not immediately: the download reads the blob after click() returns.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function refresh() {
+  if (sessionStorage.getItem(KEY_NAME)) loadList().catch(showError);
+}
 
 function badgeClass(status) { return status; }
 
@@ -114,7 +179,7 @@ function fmtTime(iso) {
 }
 
 async function loadList() {
-  const res = await fetch("/api/v1/screenings?limit=50");
+  const res = await api("/screenings?limit=50");
   const items = await res.json();
   document.getElementById("subtitle").textContent =
     items.length + " screening" + (items.length === 1 ? "" : "s");
@@ -138,7 +203,7 @@ async function loadList() {
   `).join("");
 
   list.querySelectorAll(".row").forEach(row => {
-    row.addEventListener("click", () => selectScreening(row.dataset.id));
+    row.addEventListener("click", () => selectScreening(row.dataset.id).catch(showError));
   });
 
   if (selectedId) await loadDetail(selectedId, /*silent*/ true);
@@ -151,8 +216,7 @@ async function selectScreening(id) {
 }
 
 async function loadDetail(id, silent) {
-  const res = await fetch(`/api/v1/screenings/${id}`);
-  if (!res.ok) return;
+  const res = await api(`/screenings/${id}`);
   const s = await res.json();
   renderDetail(s);
 }
@@ -193,7 +257,7 @@ function renderDetail(s) {
       html += evaluation.question_assessments.map(qa => `
         <div class="qa">
           <div class="q">${escapeHtml(qa.question)}</div>
-          <div><span class="rating ${qa.rating}">${qa.rating.replace('_',' ')}</span>${escapeHtml(qa.answer_summary)}</div>
+          <div><span class="rating ${escapeHtml(qa.rating)}">${escapeHtml(qa.rating).replace('_',' ')}</span>${escapeHtml(qa.answer_summary)}</div>
         </div>
       `).join("");
       html += `</div>`;
@@ -219,8 +283,23 @@ function escapeHtml(str) {
   }[c]));
 }
 
-loadList();
-setInterval(loadList, REFRESH_MS);
+document.getElementById("keyForm").addEventListener("submit", event => {
+  event.preventDefault();
+  const input = document.getElementById("keyInput");
+  sessionStorage.setItem(KEY_NAME, input.value.trim());
+  input.value = "";
+  setSignedIn(true);
+  refresh();
+});
+document.getElementById("csv").addEventListener("click", () => exportCsv().catch(showError));
+
+if (sessionStorage.getItem(KEY_NAME)) {
+  setSignedIn(true);
+  refresh();
+} else {
+  showKeyForm("");
+}
+setInterval(refresh, REFRESH_MS);
 </script>
 </body>
 </html>

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import csv
+import hmac
 import io
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Security
 from fastapi.responses import StreamingResponse
+from fastapi.security import APIKeyHeader
 from sqlmodel import Session, select
 from starlette.concurrency import run_in_threadpool
 
+from app.config import settings
 from app.db import get_session
 from app.models import (
     Screening,
@@ -22,8 +25,25 @@ from app.models import (
 from app.services import agent, telephony
 
 log = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/v1", tags=["screenings"])
 
+# auto_error=False so a missing header reaches our own check below.
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+def require_api_key(key: str | None = Security(_api_key_header)) -> None:
+    if not settings.api_key:
+        raise HTTPException(
+            status_code=503, detail="API_KEY is not set on the server, so the API is disabled"
+        )
+    # Compare bytes: compare_digest raises TypeError on non-ASCII strings.
+    if not hmac.compare_digest((key or "").encode(), settings.api_key.encode()):
+        raise HTTPException(status_code=401, detail="missing or invalid X-API-Key header")
+
+
+# On the router rather than each route, so a new route cannot forget it.
+router = APIRouter(
+    prefix="/api/v1", tags=["screenings"], dependencies=[Depends(require_api_key)]
+)
 
 def _to_read(session: Session, screening: Screening) -> ScreeningRead:
     turns = agent.load_turns(session, screening)

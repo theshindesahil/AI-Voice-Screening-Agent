@@ -16,6 +16,10 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_model: str = "openai/gpt-oss-120b"
 
+    # Every /api/v1 request must send this in X-API-Key. Left empty, the API
+    # refuses every request rather than running open.
+    api_key: str = ""
+
     # Telephony -- which provider is active, plus credentials for both, since
     # switching is meant to be a config change, not a code change.
     telephony_provider: str = "twilio"  # "twilio" | "plivo"

@@ -111,6 +111,10 @@ truncates at a sentence boundary.
 through a tunnel; without validation anyone who guesses the URL can drive the
 conversation.
 
+**The API needs a key, and is closed without one.** It returns phone numbers and
+transcripts and can place calls. The key check sits on the router, so a new route
+cannot forget it, and the dashboard page holds no data until it has the key.
+
 **Failure has a voice.** If the LLM times out or returns garbage, the candidate
 hears a graceful apology and the call ends cleanly, rather than dead air.
 
@@ -122,7 +126,7 @@ Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync
-cp .env.example .env    # then fill in the keys
+cp .env.example .env    # then fill in the keys, including API_KEY
 ```
 
 ### Try the conversation with no phone, no Twilio, no cost
@@ -141,7 +145,8 @@ uv run uvicorn app.main:app --reload --port 8000
 ```
 
 Dashboard at `http://localhost:8000/` — every screening, transcript and score,
-auto-refreshing. Interactive API docs at `http://localhost:8000/docs`.
+auto-refreshing. It asks for the API key and keeps it in that browser tab only.
+Interactive API docs at `http://localhost:8000/docs`.
 
 ### Place a real call
 
@@ -156,13 +161,13 @@ Put the `https://...ngrok-free.app` URL in `.env` as `PUBLIC_BASE_URL`, restart
 the server, then:
 
 ```bash
-curl -X POST http://localhost:8000/api/v1/screenings -H "Content-Type: application/json" -d "{\"candidate_name\":\"Sahil Shinde\",\"candidate_phone\":\"+919876543210\",\"role\":\"AI/ML Intern\"}"
+curl -X POST http://localhost:8000/api/v1/screenings -H "X-API-Key: YOUR_API_KEY" -H "Content-Type: application/json" -d "{\"candidate_name\":\"Sahil Shinde\",\"candidate_phone\":\"+919876543210\",\"role\":\"AI/ML Intern\"}"
 ```
 
 The phone rings. Talk to it. Watch it live on the dashboard, or:
 
 ```bash
-curl http://localhost:8000/api/v1/screenings/<id>
+curl -H "X-API-Key: YOUR_API_KEY" http://localhost:8000/api/v1/screenings/<id>
 ```
 
 > Both providers' trial tiers restrict outbound calls to numbers you've
@@ -181,8 +186,11 @@ curl http://localhost:8000/api/v1/screenings/<id>
 | `GET` | `/` | Dashboard — transcript and score per screening |
 | `GET` | `/health` | Liveness and configuration check |
 
-`POST /api/v1/screenings`
+Every `/api/v1` request needs an `X-API-Key` header matching `API_KEY`, otherwise
+it gets a 401. If `API_KEY` is not set, every `/api/v1` request gets a 503. The
+webhooks do not use this key because the provider's signature authenticates them.
 
+`POST /api/v1/screenings`
 ```json
 {
   "candidate_name": "Sahil Shinde",
@@ -234,9 +242,9 @@ uv run pytest
 The LLM and both providers are stubbed, so the suite runs offline in a couple
 of seconds. It covers the state machine (question progression, follow-up
 budget, silence handling, turn ceiling, LLM failure), the HTTP surface (voice
-markup shape, a full conversation through the webhooks, signature rejection,
-CSV export), and each provider in isolation (markup shape, field parsing,
-facade dispatch).
+markup shape, a full conversation through the webhooks, signed and forged
+webhooks, API key checks, CSV export), and each provider in isolation (markup
+shape, field parsing, facade dispatch).
 
 ---
 
@@ -274,6 +282,7 @@ tests/
 |---|---|
 | `LLM_API_KEY` | Groq API key |
 | `LLM_BASE_URL` / `LLM_MODEL` | Provider endpoint and model (default `openai/gpt-oss-120b`) |
+| `API_KEY` | Key callers of `/api/v1` must send as `X-API-Key`; unset disables the API |
 | `TELEPHONY_PROVIDER` | `twilio` or `plivo` |
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_FROM_NUMBER` | Twilio credentials |
 | `PLIVO_AUTH_ID` / `PLIVO_AUTH_TOKEN` / `PLIVO_FROM_NUMBER` | Plivo credentials |
