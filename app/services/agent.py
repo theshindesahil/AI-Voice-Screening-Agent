@@ -23,7 +23,7 @@ from sqlmodel import Session, select
 from app.config import settings
 from app.models import Screening, ScreeningStatus, Speaker, Turn
 from app.services import prompts
-from app.services.llm import LLMError, complete_json
+from app.services.llm import LLMError, complete_json, is_true
 
 log = logging.getLogger(__name__)
 
@@ -150,7 +150,7 @@ async def handle_reply(
         log.warning("screening %s: model produced an empty reply", screening.id)
         return _close(session, screening, prompts.ERROR_FALLBACK, failed=True)
 
-    if bool(result.get("end_call")):
+    if is_true(result.get("end_call")):
         return _close(session, screening, reply)
 
     if opening:
@@ -158,7 +158,7 @@ async def handle_reply(
         screening.opening_done = True
         screening.follow_ups_used = 0
     else:
-        answered = bool(result.get("answered"))
+        answered = is_true(result.get("answered"))
         if answered or not probe_allowed:
             # Advance on exactly the condition the prompt used to choose
             # between probing and moving on, so speech and state stay in sync.

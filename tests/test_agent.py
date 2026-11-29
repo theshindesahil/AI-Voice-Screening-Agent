@@ -6,7 +6,7 @@ import pytest
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.models import Screening, Speaker
-from app.services import agent, prompts
+from app.services import agent, prompts, scoring
 
 QUESTIONS = ["Question one?", "Question two?", "Question three?"]
 
@@ -134,6 +134,56 @@ async def test_candidate_asking_to_stop_ends_the_call(session, screening, monkey
     decision = await agent.handle_reply(session, screening, "I'm driving right now.")
 
     assert decision.end_call is True
+
+
+# Values other than a real true, or the string "true", must never end a call
+# or count as an answer. bool() gets most of these wrong: bool("false") is True.
+TRUE_VALUES = [True, "true", "True", "TRUE"]
+NOT_TRUE_VALUES = [False, "false", "False", "FALSE", "yes", "", " ", 1, 0, None, [1], {"a": 1}]
+
+
+@pytest.mark.parametrize("value", TRUE_VALUES)
+async def test_end_call_true_ends_the_call(session, screening, monkeypatch, value):
+    await open_call(session, screening, monkeypatch)
+    stub_llm(monkeypatch, {"answered": False, "end_call": value, "reply": "Goodbye."})
+    assert (await agent.handle_reply(session, screening, "Stop.")).end_call is True
+
+
+@pytest.mark.parametrize("value", NOT_TRUE_VALUES)
+async def test_anything_else_keeps_the_call_going(session, screening, monkeypatch, value):
+    await open_call(session, screening, monkeypatch)
+    stub_llm(monkeypatch, {"answered": True, "end_call": value, "reply": "Question two?"})
+    assert (await agent.handle_reply(session, screening, "An answer.")).end_call is False
+
+
+@pytest.mark.parametrize("value", TRUE_VALUES)
+async def test_answered_true_advances(session, screening, monkeypatch, value):
+    await open_call(session, screening, monkeypatch)
+    stub_llm(monkeypatch, {"answered": value, "end_call": False, "reply": "Question two?"})
+    await agent.handle_reply(session, screening, "An answer.")
+    assert screening.current_question == 1
+
+
+@pytest.mark.parametrize("value", NOT_TRUE_VALUES)
+async def test_anything_else_is_not_answered(session, screening, monkeypatch, value):
+    await open_call(session, screening, monkeypatch)
+    stub_llm(monkeypatch, {"answered": value, "end_call": False, "reply": "Say more?"})
+    await agent.handle_reply(session, screening, "Um.")
+    assert screening.current_question == 0
+    assert screening.follow_ups_used == 1
+
+
+@pytest.mark.parametrize(
+    "value, expected", [(v, True) for v in TRUE_VALUES] + [(v, False) for v in NOT_TRUE_VALUES]
+)
+async def test_scoring_reads_answered_strictly(session, screening, monkeypatch, value, expected):
+    async def fake(messages, **kwargs):
+        return {"overall_score": 70, "question_assessments": [{"question": "q", "answered": value}]}
+
+    monkeypatch.setattr(scoring, "complete_json", fake)
+    agent.record_turn(session, screening, Speaker.candidate, "An answer.")
+    evaluation = await scoring.score_screening(session, screening)
+    assert evaluation["question_assessments"][0]["answered"] is expected
 
 
 @pytest.mark.asyncio

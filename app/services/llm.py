@@ -41,6 +41,15 @@ def get_client() -> AsyncOpenAI:
     return _client
 
 
+def is_true(value: Any) -> bool:
+    """Read a JSON boolean the model may have written as a string.
+
+    Not bool(value): bool("false") is True. Anything unexpected counts as False,
+    so a malformed reply cannot hang up on the candidate or skip a question.
+    """
+    return value is True or (isinstance(value, str) and value.lower() == "true")
+
+
 async def complete_json(
     messages: list[dict[str, str]],
     *,

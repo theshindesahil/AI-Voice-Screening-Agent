@@ -15,7 +15,7 @@ from sqlmodel import Session
 from app.models import Screening, ScreeningStatus, Speaker
 from app.services import prompts
 from app.services.agent import load_turns
-from app.services.llm import LLMError, complete_json
+from app.services.llm import LLMError, complete_json, is_true
 
 log = logging.getLogger(__name__)
 
@@ -109,7 +109,7 @@ def _normalise(raw: dict[str, Any], screening: Screening) -> dict[str, Any]:
         assessments.append(
             {
                 "question": str(item.get("question") or ""),
-                "answered": bool(item.get("answered")),
+                "answered": is_true(item.get("answered")),
                 "answer_summary": str(item.get("answer_summary") or ""),
                 "rating": rating if rating in VALID_RATINGS else "weak",
             }
